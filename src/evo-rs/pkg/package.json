@@ -1,0 +1,11 @@
+{
+  "name": "evo-rs",
+  "version": "0.1.0",
+  "files": [
+    "evo_rs_bg.wasm",
+    "evo_rs.js",
+    "evo_rs.d.ts"
+  ],
+  "main": "evo_rs.js",
+  "types": "evo_rs.d.ts"
+}

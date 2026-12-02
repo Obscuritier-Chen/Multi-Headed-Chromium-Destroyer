@@ -1,0 +1,16 @@
+[package]
+name = "triangle-fitness"
+version = "0.1.0"
+edition = "2024"
+
+# 独立的评估函数 wasm 模块：不依赖 wasm-bindgen，只导出 C ABI 函数，
+# 任何宿主（JS，或经胶水调用的其他 wasm）都可以直接使用。
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
