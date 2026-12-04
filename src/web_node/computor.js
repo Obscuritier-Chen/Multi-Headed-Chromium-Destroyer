@@ -1,4 +1,6 @@
-const { CmaEsState } = require('../evo-rs/pkg/evo_rs.js');
+import init, { CmaEsState } from '/src/computing/evo_rs.js';
+
+const wasmReady = init();
 
 let isRunning = false;
 
@@ -19,11 +21,15 @@ onmessage = e =>{
             const cmaInitialArgs = data.cmaInitialArgs;
             const cmaTrainingParams = data.cmaTrainingParams;
 
-            initialiseCma(cmaInitialArgs);
-
             // 在评估端 ready 之前不开始训练；消息在端口上排队，监听器可以稍后注册
             const ready = waitForEvaluatorReady(evalPort);
-            startTrainingLoop(cmaTrainingParams, ready).catch(fatal).finally(()=>{isRunning = false});
+            wasmReady
+                .then(() => {
+                    initialiseCma(cmaInitialArgs);
+                    return startTrainingLoop(cmaTrainingParams, ready);
+                })
+                .catch(fatal)
+                .finally(() => { isRunning = false; });
         }
 
         else if(data.type === 'injection') {
