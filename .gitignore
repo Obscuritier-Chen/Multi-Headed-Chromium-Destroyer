@@ -1,6 +1,12 @@
 # Rust build artifacts (wasm release artifacts are kept in */pkg/)
 **/target/
 
+# Go build artifacts
+src/server/server
+*.exe
+*.test
+*.out
+
 # Local reference tutorial (large assets)
 cma-es-tutorial-zh/
 draft/cma-es-tutorial-zh/
