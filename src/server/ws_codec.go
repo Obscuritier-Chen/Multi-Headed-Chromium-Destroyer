@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"reflect"
 )
 
 // 帧格式（与 src/web_node/ws_codec.js 一致）：
@@ -16,7 +17,7 @@ import (
 //   [ 补齐到 8 字节 ]
 //   [ 依次拼接的二进制块，每块起始按 8 字节对齐 ]
 
-type jsonType struct {
+type JsonType struct {
 	Type string          `json:"type"`
 	Data json.RawMessage `json:"data"`
 }
@@ -157,7 +158,7 @@ func decodeMessage(frame []byte) (string, any, error) {
 	}
 	payload := frame[start:]
 
-	var h jsonType
+	var h JsonType
 	if err := json.Unmarshal(header, &h); err != nil {
 		return "", nil, err
 	}
@@ -204,4 +205,183 @@ func decodeMessage(frame []byte) (string, any, error) {
 	}
 
 	return h.Type, nil, fmt.Errorf("unknown type: %q", h.Type)
+}
+
+
+
+type CmaInitialArgsJ struct {
+	Dim 	uint64  	`json:"dim"`
+	Sigma 	float64 	`json:"sigma"`
+	Mean 	PlaceHolder `json:"m"`
+	Seed 	uint32  	`json:"seed"`
+	MigK	uint64 		`json:"migK"`
+}
+type CmaTrainingParamsJ struct {
+	MaxGen	uint32 `json:"maxGen"`
+	Tmig	uint32 `json:"tMig"`
+}
+type CmaInitJ struct {
+	CmaInitialArgs 		CmaInitialArgsJ `json:"cmaInitialArgs"`
+	CmaTrainingParams	CmaTrainingParamsJ `json:"cmaTrainingParams"`
+}
+
+type EvalCoreParamsJ struct {
+	URL string `json:"url"`
+}
+type GraphParamsJ struct {
+	K uint32 `json:"K"`
+	W uint32 `json:"W"`
+	H uint32 `json:"H"`
+}
+type EvalTargetParamsJ struct {
+	Graph GraphParamsJ `json:"graph"`
+}
+type EvalInitJ struct {
+	CoreParams   EvalCoreParamsJ `json:"coreParams"`
+	TargetParams EvalTargetParamsJ   `json:"targetParams"`
+}
+
+
+type InjectJ struct {
+	Indv MigrationP `json:"indv"`
+}
+
+type Message interface {
+	typeName() string
+	encodeData(chunks *[][]byte) (any, error)
+}
+
+type CmaInitMsg struct {
+	Dim 	uint64
+	Sigma 	float64
+	Mean 	[]float64
+	Seed 	uint32
+	MigK	uint64
+
+	MaxGen	uint32
+	Tmig	uint32 
+}
+func (m CmaInitMsg) typeName() string {return "cma_init"}
+type EvalInitMsg struct {
+	URL string
+
+	K 	uint32
+	W 	uint32
+	H	uint32
+}
+func (m EvalInitMsg) typeName() string {return "eval_init"}
+type InjectMsg struct {
+	Vec 	[]float64
+	Fitness float64
+}
+func (m InjectMsg) typeName() string {return "inject"}
+
+func (m CmaInitMsg) encodeData(chunks *[][]byte) (any, error) {
+	MeanP, err := encodeChunck[float64](&m.Mean, chunks)
+	if err != nil {
+		return CmaInitJ{}, err
+	}
+	return CmaInitJ{
+		CmaInitialArgsJ{
+			m.Dim,
+			m.Sigma,
+			MeanP,
+			m.Seed,
+			m.MigK,
+		},
+		CmaTrainingParamsJ{
+			m.MaxGen,
+			m.Tmig,
+		},
+	}, nil
+}
+
+func (m EvalInitMsg) encodeData(chunks *[][]byte) (any, error) {
+	return  EvalInitJ{
+		EvalCoreParamsJ{
+			m.URL,
+		},
+		EvalTargetParamsJ{
+			GraphParamsJ{
+				m.K,
+				m.W,
+				m.H,
+			},
+		},
+	}, nil
+}
+
+func (m InjectMsg) encodeData(chunks *[][]byte) (any, error) {
+	VecP, err := encodeChunck[float64](&m.Vec, chunks)
+	if err != nil {
+		return InjectJ{}, err
+	}
+
+	return InjectJ{
+		MigrationP{
+			VecP,
+			m.Fitness,
+		},
+	}, nil
+}
+
+func padTo8(b []byte) []byte {
+	return append(b, make([]byte, align8(len(b))-len(b))...)
+}
+
+func encodeMessage(m Message) ([]byte, error){
+	var chunks [][]byte
+
+	messageJson, err := m.encodeData(&chunks); if err != nil {
+		return  nil, fmt.Errorf("encode %s data: %w", m.typeName(), err)
+	}
+	jsonChunks, err := json.Marshal(messageJson); if err != nil {
+		return nil, err
+	}
+
+	var headerChunk []byte
+	headerChunk = binary.LittleEndian.AppendUint32(headerChunk, uint32(len(jsonChunks)))
+	headerChunk = append(headerChunk, jsonChunks...)
+
+	msg := padTo8(headerChunk) // 头部之后补齐
+	for _, c := range chunks {
+		msg = append(msg, c...)
+		msg = padTo8(msg)      // 每块之后补齐，下一块起点自然对齐
+	}
+
+	return msg, nil
+}
+
+func dtypeOf[T fixed]() (string, error) {
+	var zero T
+	switch reflect.ValueOf(zero).Kind() {
+	case reflect.Float64:
+		return "f64", nil
+	case reflect.Float32:
+		return "f32", nil
+	case reflect.Uint8:
+		return "u8", nil
+	case reflect.Uint32:
+		return "u32", nil
+	case reflect.Int32:
+		return "i32", nil
+	}
+	return "", fmt.Errorf("unsupported type %T", zero)
+}
+
+func encodeChunck[T fixed](data *[]T ,chunks *[][]byte) (PlaceHolder, error) {
+	dtype, err := dtypeOf[T]()
+	if err != nil {
+		return PlaceHolder{}, err
+	}
+
+	var buf bytes.Buffer
+
+	if err := binary.Write(&buf, binary.LittleEndian, data); err != nil {
+		return PlaceHolder{}, err
+	}
+
+	*chunks = append(*chunks, buf.Bytes())
+
+	return PlaceHolder{Idx: uint32(len(*chunks)-1), Dtype: dtype, Length: uint32(len(*data))}, nil
 }
