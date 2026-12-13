@@ -129,9 +129,9 @@ async function startTrainingLoop(cmaTrainingParams, ready)
     }
 
     const mean = cma.export_mean();
-    const covarFlat = cma.export_covar();
+    const covar = cma.export_covar();
 
-    webPort.postMessage({type: 'end', data: {mean, covarFlat}});
+    webPort.postMessage({type: 'end', data: {mean, covar}});
 }
 
 async function train()

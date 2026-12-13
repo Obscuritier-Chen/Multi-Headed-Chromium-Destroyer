@@ -16,14 +16,14 @@ onmessage = e =>{
         if(data.type === 'migration') {
             ws.send({
                 type: 'migration',
-                indv: data.data,   // { vec: Float64Array, fitness: number } → 自动走二进制帧
+                data: data.data,   // { vec: Float64Array, fitness: number } → 自动走二进制帧
             });
         }
 
         else if(data.type === 'end') {
             ws.send({
-                type: 'training_completed',
-                result: data.data, // { mean: Float64Array, covarFlat: Float64Array } → 自动走二进制帧
+                type: 'end',
+                data: data.data, // { mean: Float64Array, covarFlat: Float64Array } → 自动走二进制帧
             });
         }
     };
