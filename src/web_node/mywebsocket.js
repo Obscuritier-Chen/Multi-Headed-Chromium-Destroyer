@@ -28,7 +28,7 @@ export class MyWebSocket {
             this.startHeartbeat();
             this.onOpen(); // 在发送 hello 之前调用，保证之后收到的指令都属于这次连接
 
-            this.send({type: 'hello', msg: 'the browser end is ready'});
+            this.send({type: 'hello', data: {msg: 'the browser end is ready'}});
         };
 
         this.ws.onmessage = (e) => {

@@ -9,6 +9,8 @@ import (
 	"math"
 	"sort"
 	"reflect"
+
+	"github.com/gorilla/websocket"
 )
 
 // 帧格式（与 src/web_node/ws_codec.js 一致）：
@@ -142,7 +144,20 @@ type End struct {
 	covar Matrix
 }
 
-func decodeMessage(frame []byte) (string, any, error) {
+// decodeMessage 按 WebSocket 帧类型解码：
+//   - 文本帧：整帧就是 JSON（JS 端不含 TypedArray 的消息，如 hello）
+//   - 二进制帧：[头长度][JSON 头][补齐][二进制块]
+func decodeMessage(kind int, frame []byte) (string, any, error) {
+	switch kind {
+	case websocket.TextMessage:
+		return decodeBody(frame, nil)
+	case websocket.BinaryMessage:
+		return decodeBinary(frame)
+	}
+	return "", nil, fmt.Errorf("unsupported frame kind %d", kind)
+}
+
+func decodeBinary(frame []byte) (string, any, error) {
 	if len(frame) < 4 {
 		return "", nil, errors.New("frame too short")
 	}
@@ -158,12 +173,20 @@ func decodeMessage(frame []byte) (string, any, error) {
 	}
 	payload := frame[start:]
 
+	return decodeBody(header, payload)
+}
+
+// decodeBody 解析 JSON 头并按 type 分发；payload 为二进制块区域，文本帧为 nil
+func decodeBody(header []byte, payload []byte) (string, any, error) {
 	var h JsonType
 	if err := json.Unmarshal(header, &h); err != nil {
 		return "", nil, err
 	}
 
 	switch h.Type {
+	case "hello":
+		return h.Type, nil, nil
+
 	case "migration":
 		var v MigrationP
 		if err := json.Unmarshal(h.Data, &v); err != nil {
@@ -325,6 +348,12 @@ func (m InjectMsg) encodeData(chunks *[][]byte) (any, error) {
 	}, nil
 }
 
+// envelope 是下行消息 JSON 头的外层结构
+type envelope struct {
+	Type string `json:"type"`
+	Data any    `json:"data"`
+}
+
 func padTo8(b []byte) []byte {
 	return append(b, make([]byte, align8(len(b))-len(b))...)
 }
@@ -335,7 +364,8 @@ func encodeMessage(m Message) ([]byte, error){
 	messageJson, err := m.encodeData(&chunks); if err != nil {
 		return  nil, fmt.Errorf("encode %s data: %w", m.typeName(), err)
 	}
-	jsonChunks, err := json.Marshal(messageJson); if err != nil {
+	// 外层与 JS 端约定一致：{ type, data }
+	jsonChunks, err := json.Marshal(envelope{Type: m.typeName(), Data: messageJson}); if err != nil {
 		return nil, err
 	}
 

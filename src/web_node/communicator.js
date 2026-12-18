@@ -61,8 +61,8 @@ function wsHandler(type, data) {
         calPort.postMessage({
             type: 'initialise',
             session,
-            cmaInitialArgs: data.initialParams,
-            cmaTrainingParams: data.trainingParams
+            cmaInitialArgs: data.cmaInitialArgs,
+            cmaTrainingParams: data.cmaTrainingParams,
         });
     }
 
