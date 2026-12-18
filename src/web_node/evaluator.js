@@ -1,5 +1,9 @@
 let fit = null;
 
+// 最近一次收到的初始化所属的连接编号。断连重连后会收到新的 eval_init，
+// 旧的初始化若还在加载 wasm，加载完成后发现编号过期就放弃。
+let latestSession = 0;
+
 
 let webPort = null;
 let calPort = null;
@@ -22,18 +26,24 @@ onmessage = e => {
         if(data.type === 'evaluation') {
             if(fit === null) throw new Error('evaluation received before evaluator is ready');
 
-            const evalParams = data.evalCoreParams;
-            evalue(evalParams);
+            evalue(data.id, data.evalCoreParams);
         }
     }
 }
 
 async function initialise(data) {
-    await load(data.evalCoreParams);
+    const session = data.session;
+    latestSession = session;
+
+    const exports = await load(data.evalCoreParams);
+    if(session !== latestSession) return;   // 加载期间又来了新的初始化
+
+    // 以下同步执行，期间不会处理评估请求，不会用到未初始化的模块
+    fit = exports;
     init(data.targetParams);
 
     // 就绪握手：只有 wasm 加载和目标图设置都成功后，才通知计算端可以发送评估请求
-    calPort.postMessage({type: 'ready'});
+    calPort.postMessage({type: 'ready', session});
 }
 
 async function load(evalCoreParams) {
@@ -45,7 +55,7 @@ async function load(evalCoreParams) {
         {}
     );
 
-    fit = instance.exports;
+    return instance.exports;
 }
 
 function init(targetParams) {
@@ -115,9 +125,9 @@ const fatal = typeof reportError === 'function'
     ? err => reportError(err)
     : err => setTimeout(() => { throw err; }, 0);
 
-function evalue(evalParams) {
+function evalue(id, evalParams) {
     if(! ('flat' in evalParams)) throw new Error('missing field: flat');
     if(! ('lambda' in evalParams)) throw new Error('missing field: lambda');
 
-    calPort.postMessage({type: 'result', fitnesses: evalBatch(evalParams.flat, evalParams.lambda)})
+    calPort.postMessage({type: 'result', id, fitnesses: evalBatch(evalParams.flat, evalParams.lambda)})
 }

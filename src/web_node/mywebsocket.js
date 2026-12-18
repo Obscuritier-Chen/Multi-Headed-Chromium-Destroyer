@@ -1,7 +1,8 @@
 import { encodeMessage, decodeMessage } from './ws_codec.js';
 
 export class MyWebSocket {
-    constructor(url, options = {}, handler) {
+    // lifecycle.onOpen / lifecycle.onClose：每次连接建立 / 断开时调用（重连也会触发）
+    constructor(url, options = {}, handler, lifecycle = {}) {
         this.url = url;
         this.heartbeatInterval = options.heartbeatInterval || 30000; // 30秒心跳
         this.reconnectDelay = options.reconnectDelay || 2000;        // 初始重连延迟
@@ -11,6 +12,8 @@ export class MyWebSocket {
         this.heartbeatTimer = null;
         this.isManualClose = false;
         this.handler = handler;
+        this.onOpen = lifecycle.onOpen || (() => {});
+        this.onClose = lifecycle.onClose || (() => {});
 
         this.connect();
     }
@@ -23,6 +26,7 @@ export class MyWebSocket {
             console.log('websocket connected');
             this.currentDelay = this.reconnectDelay; // 重置退避时间
             this.startHeartbeat();
+            this.onOpen(); // 在发送 hello 之前调用，保证之后收到的指令都属于这次连接
 
             this.send({type: 'hello', msg: 'the browser end is ready'});
         };
@@ -43,6 +47,7 @@ export class MyWebSocket {
 
         this.ws.onclose = () => {
             this.stopHeartbeat();
+            this.onClose(); // 连接从未建立成功时也会调用
             if (!this.isManualClose) {
                 this.scheduleReconnect();
             }
