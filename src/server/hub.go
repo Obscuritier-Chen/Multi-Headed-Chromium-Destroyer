@@ -1,15 +1,24 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"log"
 	"math/rand/v2"
 	"slices"
+
+	"github.com/gorilla/websocket"
 )
 
 type hub struct {
-	nodes  []Node
+	nodes  map[NodeID]*Node
+	inited map[NodeID]bool
 	topo   *Topology
+	job    Job
 	events chan Event
 }
+
+
 type EventKind string
 
 const (
@@ -20,10 +29,95 @@ const (
 
 type Event struct {
 	Kind     EventKind
-	Node     *Node
-	MsgType  string
-	MsgFrame string
+	Node   	 *Node
+	Payload  Payload
 }
+
+type Payload interface {
+	isPayload()
+}
+
+type Hello struct{}
+
+func (Hello) isPayload()     {}
+func (Migration) isPayload() {}
+func (End) isPayload()       {}
+
+func newHub(s Strategy, job Job) *hub{
+	if job == nil {
+		panic("hub: nil job")
+	}
+	return &hub{
+		nodes: make(map[NodeID]*Node),
+		inited: make(map[NodeID]bool),
+		topo: newTopology(s),
+		job: job,
+		events: make(chan Event),
+	}
+}
+
+// sendMsg 编码并发送一条消息；encodeMessage 的结果一律是二进制帧
+func (h *hub) sendMsg(n *Node, m Message) error {
+	data, err := encodeMessage(m)
+	if err != nil {
+		return err
+	}
+	if !n.Send(Frame{Kind: websocket.BinaryMessage, Data: data}) {
+		return errors.New("node closed")
+	}
+	return nil
+}
+
+// initNode 把当前任务的初始化消息依次发给节点
+func (h *hub) initNode(n *Node) error {
+	for _, m := range h.job.InitMessages(n.ID()) {
+		if err := h.sendMsg(n, m); err != nil {
+			return fmt.Errorf("init node %d: %w", n.ID(), err)
+		}
+	}
+	return nil
+}
+
+func (h *hub) run() {
+	for e := range h.events{
+		switch e.Kind {
+		case Join:
+			h.nodes[e.Node.ID()] = e.Node
+			//h.topo.Add(e.Node.ID()) node is not initrialised at this time
+		case Leave:
+			delete(h.nodes, e.Node.ID())
+			delete(h.inited, e.Node.ID())
+			h.topo.Remove(e.Node.ID())
+		case Msg:
+			switch p := e.Payload.(type) {
+			case Hello:
+				if h.inited[e.Node.ID()] {
+					log.Printf("node %d: duplicate hello ignored", e.Node.ID())
+					continue
+				}
+				err := h.initNode(e.Node); if err != nil {
+					log.Println(err)
+					e.Node.Close()
+					continue
+				}
+				h.inited[e.Node.ID()] = true
+				h.topo.Add(e.Node.ID())
+			case Migration:
+				msg := InjectMsg{Vec: p.indv, Fitness: p.fitness}
+
+				for _, to := range h.topo.Targets(e.Node.ID()) {
+					err := h.sendMsg(h.nodes[to], msg); if err != nil {
+						log.Printf("failed to inject %d -> %d: %v", e.Node.ID(), to, err)
+					}
+				}
+			case End:
+				h.topo.Remove(e.Node.ID())
+			}
+		}
+	}
+
+}
+
 
 type Topology struct {
 	nodes    []NodeID
