@@ -129,9 +129,15 @@ type MigrationP struct {
 	Fitness float64     `json:"fitness"`
 }
 
+type BestP struct {
+	Vec     PlaceHolder `json:"vec"`
+	Fitness *float64    `json:"fitness"`
+}
+
 type EndP struct {
 	Mean  PlaceHolder `json:"mean"`
 	Covar PlaceHolder `json:"covar"`
+	Best  *BestP      `json:"best"`
 }
 
 type Migration struct {
@@ -139,9 +145,15 @@ type Migration struct {
 	fitness float64
 }
 
+type Best struct {
+	indv    Vector
+	fitness float64
+}
+
 type End struct {
 	mean  Vector
 	covar Matrix
+	best  Best
 }
 
 // decodeMessage 按 WebSocket 帧类型解码：
@@ -207,7 +219,10 @@ func decodeBody(header []byte, payload []byte) (string, any, error) {
 		if err := json.Unmarshal(h.Data, &v); err != nil {
 			return h.Type, nil, err
 		}
-		chunks, err := sliceChunks(payload, v.Mean, v.Covar)
+		if v.Best == nil || v.Best.Fitness == nil {
+			return h.Type, nil, errors.New("end: missing best or best.fitness")
+		}
+		chunks, err := sliceChunks(payload, v.Mean, v.Covar, v.Best.Vec)
 		if err != nil {
 			return h.Type, nil, err
 		}
@@ -223,8 +238,16 @@ func decodeBody(header []byte, payload []byte) (string, any, error) {
 		if dim*dim != len(covarFlat) {
 			return h.Type, nil, fmt.Errorf("covar length %d is not a square", len(covarFlat))
 		}
+		bestVec, err := resolveF64(chunks, v.Best.Vec)
+		if err != nil {
+			return h.Type, nil, err
+		}
+		if len(mean) != dim || len(bestVec) != dim {
+			return h.Type, nil, fmt.Errorf("end: dim mismatch: mean %d, covar %d, best %d", len(mean), dim, len(bestVec))
+		}
 		covar := Matrix{dim: uint32(dim), data: covarFlat}
-		return h.Type, End{mean: mean, covar: covar}, nil
+		best := Best{indv: bestVec, fitness: *v.Best.Fitness}
+		return h.Type, End{mean: mean, covar: covar, best: best}, nil
 	}
 
 	return h.Type, nil, fmt.Errorf("unknown type: %q", h.Type)

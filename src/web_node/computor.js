@@ -166,6 +166,9 @@ async function trainLoop(r, cmaInitialArgs, cmaTrainingParams)
     // 在评估端 ready 之前不开始训练
     if(!await waitForEvaluatorReady(r.session)) return;
 
+    let bestVec = null;
+    let bestFit = Infinity;
+
     for(let g=1; g<=maxGen; g++)
     {
         const flat = r.cma.ask();
@@ -177,6 +180,13 @@ async function trainLoop(r, cmaInitialArgs, cmaTrainingParams)
         // 适应度数量不对时直接报错，避免 tell 里出现错位
         if(!isF64(fitnesses) || fitnesses.length !== lambda) {
             throw new Error(`invalid fitnesses from evaluator: expected Float64Array(${lambda})`);
+        }
+
+        for(let i=0; i<lambda; i++) {
+            if(fitnesses[i] < bestFit) {
+                bestFit = fitnesses[i];
+                bestVec = flat.slice(i * r.dim, (i + 1) * r.dim);
+            }
         }
 
         r.cma.tell(fitnesses);
@@ -193,10 +203,16 @@ async function trainLoop(r, cmaInitialArgs, cmaTrainingParams)
         }
     }
 
+    if(bestVec === null) throw new Error('no finite fitness during training');
+
     const mean = r.cma.export_mean();
     const covar = r.cma.export_covar();
 
-    webPort.postMessage({type: 'end', session: r.session, data: {mean, covar}});
+    webPort.postMessage({
+        type: 'end',
+        session: r.session,
+        data: {mean, covar, best: {vec: bestVec, fitness: bestFit}},
+    });
 }
 
 function inject(r, outer)

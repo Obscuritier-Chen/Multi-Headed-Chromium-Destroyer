@@ -32,7 +32,7 @@ onmessage = e =>{
         else if(data.type === 'end') {
             ws.send({
                 type: 'end',
-                data: data.data, // { mean: Float64Array, covar: Float64Array } → 自动走二进制帧
+                data: data.data, // { mean: Float64Array, covar: Float64Array, best: { vec: Float64Array, fitness: number } } → 自动走二进制帧
             });
         }
     };
