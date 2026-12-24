@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"math/rand/v2"
 	"slices"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -16,6 +18,7 @@ type hub struct {
 	topo   *Topology
 	job    Job
 	events chan Event
+	store  *Store
 }
 
 
@@ -43,16 +46,17 @@ func (Hello) isPayload()     {}
 func (Migration) isPayload() {}
 func (End) isPayload()       {}
 
-func newHub(s Strategy, job Job) *hub{
+func newHub(strategy Strategy, job Job, store *Store) *hub{
 	if job == nil {
 		panic("hub: nil job")
 	}
 	return &hub{
 		nodes: make(map[NodeID]*Node),
 		inited: make(map[NodeID]bool),
-		topo: newTopology(s),
+		topo: newTopology(strategy),
 		job: job,
 		events: make(chan Event),
+		store: store,
 	}
 }
 
@@ -112,6 +116,15 @@ func (h *hub) run() {
 				}
 			case End:
 				h.topo.Remove(e.Node.ID())
+
+				go func ()  {
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+
+					if err := h.store.SaveResult(ctx, e.Node.ID(), p); err != nil {
+						log.Println(err)
+					}
+				}()
 			}
 		}
 	}

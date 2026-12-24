@@ -197,7 +197,7 @@ func decodeBody(header []byte, payload []byte) (string, any, error) {
 
 	switch h.Type {
 	case "hello":
-		return h.Type, nil, nil
+		return h.Type, Hello{}, nil
 
 	case "migration":
 		var v MigrationP
