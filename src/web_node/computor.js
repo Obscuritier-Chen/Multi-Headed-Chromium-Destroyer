@@ -166,8 +166,7 @@ async function trainLoop(r, cmaInitialArgs, cmaTrainingParams)
     // 在评估端 ready 之前不开始训练
     if(!await waitForEvaluatorReady(r.session)) return;
 
-    let bestVec = null;
-    let bestFit = Infinity;
+    let best = null;
 
     for(let g=1; g<=maxGen; g++)
     {
@@ -182,28 +181,19 @@ async function trainLoop(r, cmaInitialArgs, cmaTrainingParams)
             throw new Error(`invalid fitnesses from evaluator: expected Float64Array(${lambda})`);
         }
 
-        for(let i=0; i<lambda; i++) {
-            if(fitnesses[i] < bestFit) {
-                bestFit = fitnesses[i];
-                bestVec = flat.slice(i * r.dim, (i + 1) * r.dim);
-            }
-        }
+        best = bestOf(flat, fitnesses, r.dim);
 
         r.cma.tell(fitnesses);
 
         if(g % tMig == 0)
         {
-            const best = r.cma.export_best_indv();
-
             webPort.postMessage({
                 type: 'migration',
                 session: r.session,
-                data: {vec: best.slice(0, r.dim), fitness: best[r.dim]},
+                data: best,
             });
         }
     }
-
-    if(bestVec === null) throw new Error('no finite fitness during training');
 
     const mean = r.cma.export_mean();
     const covar = r.cma.export_covar();
@@ -211,8 +201,20 @@ async function trainLoop(r, cmaInitialArgs, cmaTrainingParams)
     webPort.postMessage({
         type: 'end',
         session: r.session,
-        data: {mean, covar, best: {vec: bestVec, fitness: bestFit}},
+        data: {mean, covar, best},
     });
+}
+
+// 当代最优：只看本节点评估过的个体，不含迁入个体
+function bestOf(flat, fitnesses, dim)
+{
+    let idx = -1;
+    for(let i=0; i<fitnesses.length; i++) {
+        if(isNum(fitnesses[i]) && (idx < 0 || fitnesses[i] < fitnesses[idx])) idx = i;
+    }
+    if(idx < 0) throw new Error('no finite fitness in this generation');
+
+    return {vec: flat.slice(idx * dim, (idx + 1) * dim), fitness: fitnesses[idx]};
 }
 
 function inject(r, outer)
