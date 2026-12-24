@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // resolveSrcRoot 兼容从 src/server 或仓库根目录启动
@@ -21,6 +23,15 @@ func resolveSrcRoot() string {
 
 func main() {
 	srcRoot := resolveSrcRoot()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	store, err := OpenStore(ctx)
+	cancel()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer store.Close(context.Background())
+	log.Println("mongodb connected")
 
 	indexPath := filepath.Join(srcRoot, "web_node", "index.html")
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
